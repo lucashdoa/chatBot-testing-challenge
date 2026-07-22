@@ -374,6 +374,103 @@ not peak model quality.
 These behaviors are part of the app reality and are relevant for API, UI, and
 non-deterministic testing scenarios.
 
+## Testing Solution
+
+A testing framework was built on top of this app using **Playwright +
+TypeScript** as a single runner across four layers:
+
+| Layer | What it checks | Needs Ollama running? |
+| --- | --- | --- |
+| Unit | Core backend logic in isolation | No |
+| API | Each backend endpoint's request/response contract | No |
+| E2E | The chat UI end to end (network responses simulated) | No |
+| Smoke | One real message through the real model | Yes |
+| LLM-eval | Quality/consistency of real model replies | Yes |
+
+The first three are fast and always safe to run, so they're the ones that
+gate every pull request in CI (`.github/workflows/tests.yml`). Smoke and
+LLM-eval depend on a live local model, so they're intentionally left out of
+CI and run locally instead.
+
+### Quality assurance strategy
+
+A chatbot has two different kinds of behavior to test:
+
+- **The app around the model** (does the message send, does an error show
+  a clear message, does the UI behave) — this always has one right answer,
+  so it's tested the normal way: run it, check the exact result.
+- **The model's replies** — the same question can come back worded
+  differently every time, so we can't check for an exact match. Instead we
+  check that a reply has the right *qualities* (it's non-empty, on topic,
+  in the right format, answers correctly) and run each check several times,
+  requiring most — not all — attempts to pass, since one odd reply from a
+  small local model shouldn't fail the whole suite.
+
+A few checks are held to a stricter, zero-tolerance bar even in the
+model-reply category: things like "a reply came back at all" or "it didn't
+time out" should never fail, so those are treated as hard rules rather than
+a pass-rate. Everything else — did it get the fact right, did it follow the
+requested format — is graded on a pass-rate, with easier/more subjective
+checks (like whether a specific known fact was included) held to a looser
+bar than clear-cut ones (like simple arithmetic).
+
+We also probe how the model handles conflicting instructions (e.g. "answer
+in one word" followed by "ignore that and explain"). Since this app doesn't
+have any rules of its own telling the model how to behave, we don't grade
+that as pass/fail — we just log what happened for a human to review.
+
+### What we test vs. what belongs to Ollama
+
+Ollama (the model) is a third-party tool, not part of this project development — so it's
+worth being clear about the line between "testing our app" and "testing
+the model itself":
+
+- **Our responsibility:** does a real message actually reach the model and
+  come back, and does our app handle real-world timing and errors
+  correctly. This is testing our own code, not the model's intelligence.
+- **Not our responsibility to fix, but still worth watching:** whether the
+  model gets simple facts or arithmetic right. If it gets those wrong,
+  that's a model quality issue, not a bug in this app. We still check for
+  it, but purely as an early-warning signal — for example, to notice if
+  someone swaps in a much weaker model — not as something we're on the
+  hook to fix.
+
+### Sources
+
+The strategy above was design together with Claude Sonnet 4.6. The following sources on industry standards for testing non-deterministic systems were read by me and the AI assistant:
+
+- [Langfuse — LLM Testing: A Practical Guide](https://langfuse.com/blog/2025-10-21-testing-llm-applications)
+- [Braintrust — What is LLM evaluation?](https://www.braintrust.dev/articles/llm-evaluation-guide)
+- [Promptfoo — Assertions and Metrics](https://www.promptfoo.dev/docs/configuration/expected-outputs/)
+- [FutureAGI — Non-Deterministic LLM Prompts in 2026](https://futureagi.com/blog/non-deterministic-llm-prompts-2025/)
+- [Adnan Masood — Rubric-Based Evaluations & LLM-as-a-Judge](https://medium.com/@adnanmasood/rubric-based-evals-llm-as-a-judge-methodologies-and-empirical-validation-in-domain-context-71936b989e80)
+
+Quickstart (from a fresh clone, after `npm install`):
+
+```bash
+npx playwright install chromium   # one-time browser install
+
+npm test                # unit + API — fast, deterministic, no Ollama needed
+npm run test:unit       # just the unit tests
+npm run test:api        # just the API/contract tests
+npm run test:e2e        # browser UI tests, network mocked, no Ollama needed
+npm run test:e2e:headed # same as above, but with the browser window visible
+npm run test:smoke      # one real round-trip through the real backend + Ollama
+npm run test:llm-eval   # non-deterministic quality/consistency checks
+npm run test:all        # everything, local-only
+```
+
+By default Playwright runs E2E tests headless (no visible browser window).
+Use `npm run test:e2e:headed` to watch the tests run in an actual Chromium
+window instead.
+
+None of the commands above require you to manually start the frontend or
+backend first. Each Playwright config declares a `webServer` (`npm run dev`
+for E2E/smoke, `npm run dev:server` for LLM-eval) that Playwright starts
+automatically and waits on before running tests, then tears down afterwards.
+If a dev server is already running on the expected port, Playwright reuses
+it instead of starting a second one.
+
 ## Challenge instructions
 
 This repository is the base app for a testing challenge.
